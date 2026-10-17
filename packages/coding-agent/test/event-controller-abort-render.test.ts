@@ -12,7 +12,7 @@
  *         aborted"; `updateContent` receives the original message ref.
  *   C2b errorMessage = USER_INTERRUPT_LABEL (threaded via AbortController) + aborted
  *       → the threaded reason is preserved verbatim, NOT replaced by the generic.
- *   C3  isTtsrAbortPending = true + aborted + SilentAbort flag + rule reason
+ *   C3  isInterruptAbortPending = true + aborted + SilentAbort flag + rule reason
  *       → `updateContent` receives a message with `stopReason: "stop"`; the
  *         persisted reason survives and the shared presentation renders nothing.
  */
@@ -51,7 +51,7 @@ function makeAssistantMessage(overrides: Partial<AssistantMessage> = {}): Assist
 
 function createFixture(opts: {
 	streamingMessage: AssistantMessage;
-	isTtsrAbortPending?: boolean;
+	isInterruptAbortPending?: boolean;
 	retryAttempt?: number;
 }) {
 	const streamingComponent = new AssistantMessageComponent();
@@ -60,7 +60,7 @@ function createFixture(opts: {
 		streamingComponent,
 		streamingMessage: opts.streamingMessage,
 		session: {
-			isTtsrAbortPending: opts.isTtsrAbortPending ?? false,
+			isInterruptAbortPending: opts.isInterruptAbortPending ?? false,
 			retryAttempt: opts.retryAttempt ?? 0,
 		},
 	});
@@ -130,7 +130,7 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		const message = makeAssistantMessage({ stopReason: "aborted", errorMessage: undefined });
 		const { controller, updateContent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: false,
+			isInterruptAbortPending: false,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });
@@ -150,7 +150,7 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		const message = makeAssistantMessage({ stopReason: "aborted", errorMessage: USER_INTERRUPT_LABEL });
 		const { controller, updateContent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: false,
+			isInterruptAbortPending: false,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });
@@ -175,7 +175,7 @@ describe("EventController #handleMessageEnd abort labeling", () => {
 		});
 		const { controller, updateContent } = createFixture({
 			streamingMessage: message,
-			isTtsrAbortPending: true,
+			isInterruptAbortPending: true,
 		});
 
 		await controller.handleEvent({ type: "message_end", message });

@@ -1132,7 +1132,7 @@ describe("AgentSession TTSR resume gate", () => {
 		const ttsrPrompt = session.prompt("Write some Rust code");
 		await firstGoalEndStarted.promise;
 		await continuationStarted.promise;
-		const pendingClearedWhileMaintenanceBlocked = !session.isTtsrAbortPending;
+		const pendingClearedWhileMaintenanceBlocked = !session.isInterruptAbortPending;
 		releaseFirstGoalEnd.resolve();
 		await ttsrPrompt;
 		await session.waitForIdle();

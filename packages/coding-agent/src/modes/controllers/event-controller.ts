@@ -29,6 +29,7 @@ import {
 	toolRenderName,
 } from "@oh-my-pi/pi-tui/chat/tool-execution";
 import { TtsrNotificationComponent } from "@oh-my-pi/pi-tui/chat/ttsr-notification";
+import { SentinelNotificationComponent } from "@oh-my-pi/pi-tui/chat/sentinel-notification";
 import { createUsageRowBlock, TurnUsageTally, turnElapsedMs } from "@oh-my-pi/pi-tui/overlays/usage-row";
 import { appKey } from "@oh-my-pi/pi-tui/chrome/keybinding-hints";
 import { getSymbolTheme, theme } from "@oh-my-pi/pi-tui/theme";
@@ -386,6 +387,11 @@ export class EventController {
 			retry_fallback_applied: e => this.#handleRetryFallbackApplied(e),
 			retry_fallback_succeeded: e => this.#handleRetryFallbackSucceeded(e),
 			ttsr_triggered: e => this.#handleTtsrTriggered(e),
+			sentinel_triggered: async e => {
+				const component = new SentinelNotificationComponent(e.excerpt);
+				component.setExpanded(this.ctx.toolOutputExpanded);
+				this.ctx.present(component);
+			},
 			todo_reminder: e => this.#handleTodoReminder(e),
 			todo_auto_clear: e => this.#handleTodoAutoClear(e),
 			irc_message: e => this.#handleIrcMessage(e),
@@ -1759,8 +1765,8 @@ export class EventController {
 			} else {
 				// The turn ended without running these calls. What happens next
 				// decides whether their cards should vanish or stay:
-				//   • TTSR rewind — known NOW via `isTtsrAbortPending` — re-runs the
-				//     turn and re-streams fresh cards, so retract the uncommitted
+				//   • TTSR or sentinel interrupt — known NOW via `isInterruptAbortPending` —
+				//     continues the run and re-streams fresh cards, so retract the uncommitted
 				//     never-run cards here and swallow the synthetic completions
 				//     agent-loop emits for them, else the call renders twice (#6879).
 				//   • A plain terminal error/abort, or an auto-retry (whose
@@ -1771,7 +1777,7 @@ export class EventController {
 				//     failure stays visible; `#handleAutoRetryStart` removes them only
 				//     if a retry actually supersedes them (Codex review on #6881).
 				const supersededByRewind =
-					this.ctx.streamingMessage.stopReason === "aborted" && this.ctx.viewSession.isTtsrAbortPending;
+					this.ctx.streamingMessage.stopReason === "aborted" && this.ctx.viewSession.isInterruptAbortPending;
 				if (supersededByRewind) {
 					this.ctx.streamingComponent.markRewound();
 					for (const [toolCallId, component] of Array.from(this.ctx.pendingTools.entries())) {

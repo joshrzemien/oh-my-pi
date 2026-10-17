@@ -4037,6 +4037,22 @@
 				"rules"
 			]
 		},
+		"SentinelTriggeredEvent": {
+			"type": "object",
+			"properties": {
+				"type": {
+					"const": "sentinel_triggered"
+				},
+				"excerpt": {
+					"type": "string"
+				}
+			},
+			"required": [
+				"type",
+				"excerpt"
+			],
+			"description": "The sentinel interrupted the main agent after it said `excerpt`; the run continues once the sentinel responds."
+		},
 		"TodoReminderEvent": {
 			"type": "object",
 			"properties": {
@@ -4264,6 +4280,9 @@
 				},
 				{
 					"$ref": "#/$defs/TtsrTriggeredEvent"
+				},
+				{
+					"$ref": "#/$defs/SentinelTriggeredEvent"
 				},
 				{
 					"$ref": "#/$defs/TodoReminderEvent"

@@ -41,6 +41,8 @@ export interface HistoryFormatOptions {
 	 * still collapse to a one-liner.
 	 */
 	expandPrimaryContext?: boolean;
+	/** Preserve complete compaction and branch summaries instead of one-line previews. */
+	expandSummaries?: boolean;
 	/**
 	 * Append the unified diff (from a tool result's `details.diff`) below
 	 * edit/apply_patch tool lines, instead of just the path. The advisor sets
@@ -659,16 +661,19 @@ export function formatSessionHistoryMarkdown(messages: unknown[], opts?: History
 			}
 			case "branchSummary": {
 				const branchMsg = msg as BranchSummaryMessage;
-				lines.push(
-					`[branch] from ${branchMsg.fromId}: ${previewLine(branchMsg.summary, opts?.transformExpandedToolIO)}`,
-					"",
-				);
+				const summary = opts?.expandSummaries
+					? (opts.transformExpandedToolIO?.(branchMsg.summary) ?? branchMsg.summary)
+					: previewLine(branchMsg.summary, opts?.transformExpandedToolIO);
+				lines.push(`[branch] from ${branchMsg.fromId}: ${summary}`, "");
 				lastWatchedLabel = undefined;
 				break;
 			}
 			case "compactionSummary": {
 				const compactMsg = msg as CompactionSummaryMessage;
-				lines.push(`[compaction] ${previewLine(compactMsg.summary, opts?.transformExpandedToolIO)}`, "");
+				const summary = opts?.expandSummaries
+					? (opts.transformExpandedToolIO?.(compactMsg.summary) ?? compactMsg.summary)
+					: previewLine(compactMsg.summary, opts?.transformExpandedToolIO);
+				lines.push(`[compaction] ${summary}`, "");
 				lastWatchedLabel = undefined;
 				break;
 			}

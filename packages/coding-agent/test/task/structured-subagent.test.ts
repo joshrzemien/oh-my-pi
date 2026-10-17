@@ -161,6 +161,27 @@ describe("structured subagent primitive", () => {
 		expect(policy.modelOverride).toEqual(["b/y"]);
 	});
 
+	it("runs a fixed agent definition that a same-named user agent, disabledAgents, and spawn allowlist cannot affect", async () => {
+		mockDiscovery({ ...AGENT, name: "sentinel", model: ["user/shadow"] });
+		const fixed: AgentDefinition = { ...AGENT, name: "sentinel", model: ["@sentinel"] };
+		const restricted = session({
+			parentSpawns: "worker",
+			settings: Settings.isolated({
+				"task.maxRecursionDepth": 2,
+				"task.disabledAgents": ["sentinel"],
+				modelRoles: { sentinel: "fixed/model" },
+			}),
+		});
+		const policy = await resolveEffectiveSubagentPolicy(
+			request({ session: restricted, agent: undefined, agentDefinition: fixed }),
+		);
+		expect(policy.agent).toBe(fixed);
+		expect(policy.modelOverride).toEqual(["fixed/model"]);
+		await expect(resolveEffectiveSubagentPolicy(request({ session: restricted, agent: "sentinel" }))).rejects.toThrow(
+			"Cannot spawn 'sentinel'",
+		);
+	});
+
 	it("rescans agents when a plugin provider is disabled while an earlier discovery is in flight", async () => {
 		const previouslyDisabled = getDisabledProviders();
 		enableProvider("omp-plugins");

@@ -192,7 +192,7 @@ describe("issue #6879 — tool output appears twice after a superseded turn", ()
 	}
 
 	function enableTtsrRewind(pending: boolean): void {
-		Object.defineProperty(session, "isTtsrAbortPending", { configurable: true, get: () => pending });
+		Object.defineProperty(session, "isInterruptAbortPending", { configurable: true, get: () => pending });
 	}
 
 	async function emitSyntheticAbort(id: string, source: string): Promise<void> {
@@ -291,7 +291,7 @@ describe("issue #6879 — tool output appears twice after a superseded turn", ()
 			expect(requestComponentRender.mock.calls.some(call => call[0] === writeComponent)).toBeTrue();
 			requestComponentRender.mockClear();
 
-			// TTSR rewind is known at message_end (isTtsrAbortPending): retract now.
+			// TTSR rewind is known at message_end (isInterruptAbortPending): retract now.
 			await ec.handleEvent({
 				type: "message_end",
 				message: assistantMessage([writeCall], "aborted"),

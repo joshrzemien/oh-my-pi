@@ -136,6 +136,10 @@ export const eventDefs = {
 	AdvisorCostChangedEvent: { type: "'advisor_cost_changed'" },
 	AdvisorYieldedEvent: { type: "'advisor_yielded'" },
 	TtsrTriggeredEvent: { type: "'ttsr_triggered'", rules: `${JSON_OBJECT}[]` },
+	SentinelTriggeredEvent: doc(
+		{ type: "'sentinel_triggered'", excerpt: "string" },
+		"The sentinel interrupted the main agent after it said `excerpt`; the run continues once the sentinel responds.",
+	),
 	TodoReminderEvent: {
 		type: "'todo_reminder'",
 		todos: "TodoItem[]",
@@ -200,6 +204,7 @@ export const eventDefs = {
 			"AdvisorCostChangedEvent",
 			"AdvisorYieldedEvent",
 			"TtsrTriggeredEvent",
+			"SentinelTriggeredEvent",
 			"TodoReminderEvent",
 			"TodoAutoClearEvent",
 			"IrcMessageEvent",
