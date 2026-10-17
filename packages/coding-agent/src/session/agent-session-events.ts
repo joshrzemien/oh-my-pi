@@ -68,6 +68,7 @@ export type AgentSessionEvent =
 	| { type: "advisor_cost_changed" }
 	| { type: "advisor_yielded" }
 	| { type: "ttsr_triggered"; rules: Rule[] }
+	| { type: "sentinel_triggered"; excerpt: string }
 	| { type: "todo_reminder"; todos: TodoItem[]; attempt: number; maxAttempts: number }
 	| { type: "todo_auto_clear" }
 	| { type: "irc_message"; message: CustomMessage }

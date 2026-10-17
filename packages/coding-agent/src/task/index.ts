@@ -1759,7 +1759,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
 			});
 			return this.#buildResultPayload(
 				execution.result,
-				execution.policy.discovery.projectAgentsDir,
+				execution.policy.discovery?.projectAgentsDir ?? null,
 				Date.now() - startTime,
 				execution.mergeSummary,
 			);

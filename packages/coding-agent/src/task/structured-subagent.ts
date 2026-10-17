@@ -32,6 +32,7 @@ import type { TaskEffort } from "@oh-my-pi/pi-tui/thinking";
 import type { ToolSession } from "../tools";
 import { isIrcEnabled } from "../irc/messaging";
 import { buildOutputValidator } from "../tools/output-schema-validator";
+import { cfgToolsApprovalMode } from "../tools/settings";
 import { trackLateCleanup } from "../utils/late-cleanup";
 import { type DiscoveryResult, discoverAgents, getAgent } from "./discovery";
 import { type ExecutorOptions, runSubprocess } from "./executor";
@@ -111,6 +112,12 @@ export interface StructuredSubagentRequest {
 	assignment: string;
 	context?: string;
 	agent?: string;
+	/**
+	 * Fixed definition for an internal caller, used instead of `agent`. It
+	 * bypasses discovery (so user agents cannot shadow it), `task.disabledAgents`
+	 * and the session's spawn allowlist.
+	 */
+	agentDefinition?: AgentDefinition;
 	/** Saved source session selected for the bundled seance agent. */
 	sourceSession?: string;
 	model?: string | string[];
@@ -165,7 +172,8 @@ export interface StructuredSubagentRequest {
 
 /** A normalized preflight result, reusable by tests and adapters. */
 export interface EffectiveSubagentPolicy {
-	discovery: DiscoveryResult;
+	/** Agent discovery that resolved the agent; absent for a fixed {@link StructuredSubagentRequest.agentDefinition}. */
+	discovery: DiscoveryResult | undefined;
 	agentName: string;
 	agent: AgentDefinition;
 	effectiveAgent: AgentDefinition;
@@ -291,6 +299,7 @@ function assertDepthAndSpawnAllowed(request: StructuredSubagentRequest, agentNam
 			`Cannot spawn another agent at task depth ${taskDepth}; maximum depth is ${maxDepth}.`,
 		);
 	}
+	if (request.agentDefinition) return;
 	const blockedAgent = request.blockedAgent ?? $env.PI_BLOCKED_AGENT;
 	if (blockedAgent && blockedAgent === agentName) {
 		throw new StructuredSubagentError(
@@ -350,31 +359,38 @@ export async function resolveEffectiveSubagentPolicy(
 ): Promise<EffectiveSubagentPolicy> {
 	await request.session.settings.reloadFromDisk();
 	const spawnPolicy = resolveSpawnPolicy(request.session.getSessionSpawns());
-	const agentName = request.agent?.trim() || spawnPolicy.defaultAgent;
+	const agentName = request.agentDefinition?.name ?? (request.agent?.trim() || spawnPolicy.defaultAgent);
 	const planMode = request.session.getPlanModeState?.()?.enabled === true;
 	if (agentName !== SEANCE_AGENT_NAME) assertPlanControlsAllowed(request, planMode);
 	assertDepthAndSpawnAllowed(request, agentName);
 
-	const discovery = await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.());
-	const agents = [...discovery.agents, ...(request.session.getSessionAgents?.() ?? [])];
-	const agent = getAgent(agents, agentName);
-	if (!agent) {
-		const available = agents.map(candidate => candidate.name).join(", ") || "none";
-		const searched = discovery.searchedDirs?.map(dir => shortenPath(dir)).join(", ") || "none";
-		throw new StructuredSubagentError(
-			"preflight",
-			`Unknown agent "${agentName}". Available: ${available}. Searched: ${searched}`,
-		);
-	}
-	const disabledAgents = cfgTaskDisabledAgents.get(request.session.settings);
-	if (disabledAgents.includes(agentName)) {
-		const enabled = agents
-			.filter(candidate => !disabledAgents.includes(candidate.name))
-			.map(candidate => candidate.name);
-		throw new StructuredSubagentError(
-			"preflight",
-			`Agent "${agentName}" is disabled in settings. Enable it via /agents, or use a different agent type.${enabled.length > 0 ? ` Available: ${enabled.join(", ")}` : ""}`,
-		);
+	let discovery: DiscoveryResult | undefined;
+	let agent: AgentDefinition;
+	if (request.agentDefinition) {
+		agent = request.agentDefinition;
+	} else {
+		discovery = await discoverAgentsShared(request.session.cwd, request.session.effectiveExtensionRoots?.());
+		const agents = [...discovery.agents, ...(request.session.getSessionAgents?.() ?? [])];
+		const found = getAgent(agents, agentName);
+		if (!found) {
+			const available = agents.map(candidate => candidate.name).join(", ") || "none";
+			const searched = discovery.searchedDirs?.map(dir => shortenPath(dir)).join(", ") || "none";
+			throw new StructuredSubagentError(
+				"preflight",
+				`Unknown agent "${agentName}". Available: ${available}. Searched: ${searched}`,
+			);
+		}
+		const disabledAgents = cfgTaskDisabledAgents.get(request.session.settings);
+		if (disabledAgents.includes(agentName)) {
+			const enabled = agents
+				.filter(candidate => !disabledAgents.includes(candidate.name))
+				.map(candidate => candidate.name);
+			throw new StructuredSubagentError(
+				"preflight",
+				`Agent "${agentName}" is disabled in settings. Enable it via /agents, or use a different agent type.${enabled.length > 0 ? ` Available: ${enabled.join(", ")}` : ""}`,
+			);
+		}
+		agent = found;
 	}
 	if (agentName === SEANCE_AGENT_NAME && !isBundledSeance(agent)) assertPlanControlsAllowed(request, planMode);
 	let preparedSeance: { modelPatterns: string[]; session: PreparedSeanceSession } | undefined;
@@ -427,14 +443,16 @@ export async function resolveEffectiveSubagentPolicy(
 	const agentAccountPools = validateAgentAccountPools(cfgTaskAgentAccountPools.get(request.session.settings));
 	const oauthAccountPools = Object.hasOwn(agentAccountPools, agentName) ? agentAccountPools[agentName] : undefined;
 	const hasPreparedSeance = preparedSeance !== undefined;
-	const parentActiveModelPattern = hasPreparedSeance ? undefined : request.session.getActiveModelString?.();
+	const parentActiveModelPattern =
+		hasPreparedSeance || request.agentDefinition ? undefined : request.session.getActiveModelString?.();
 	const modelResolution = {
 		requestModel: preparedSeance?.modelPatterns ?? request.model,
 		settingsOverride: hasPreparedSeance ? undefined : agentModelOverrides[agentName],
 		agentModel: hasPreparedSeance ? undefined : effectiveAgent.model,
 		settings: request.session.settings,
 		activeModelPattern: parentActiveModelPattern,
-		fallbackModelPattern: hasPreparedSeance ? undefined : request.session.getModelString?.(),
+		fallbackModelPattern:
+			hasPreparedSeance || request.agentDefinition ? undefined : request.session.getModelString?.(),
 	};
 	// Role identity and patterns come from one call so they cannot be derived
 	// from different sources: the expansion below discards the alias, and the
@@ -642,6 +660,7 @@ function buildExecutorOptions(
 		authStorage: session.authStorage,
 		modelRegistry: session.modelRegistry,
 		settings: session.settings,
+		approvalMode: request.agentDefinition ? cfgToolsApprovalMode.get(session.settings) : undefined,
 		asyncJobManager: session.asyncJobManager,
 		inheritedSessionAgents: session.getSessionAgents?.(),
 		mcpManager: enableMCP ? (session.mcpManager ?? MCPManager.instance()) : undefined,

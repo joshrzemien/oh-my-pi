@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added `sentinel` soft-refusal handoffs: a model selected by `modelRoles.sentinel` reviews the thread, completes authorized declined work under existing approval policies, and resumes the main agent. False alarms add no result message.
+
+### Changed
+
+- `AgentSession.isTtsrAbortPending` is now `isInterruptAbortPending` and also covers sentinel interrupts.
+
 ## [18.12.0] - 2026-10-17
 
 ### Added

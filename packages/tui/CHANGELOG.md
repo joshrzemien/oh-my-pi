@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- Added the `sentinel` model role in the model picker and a notice when the main agent pauses for refusal review.
+
 ## [18.12.0] - 2026-10-17
 
 ### Breaking Changes

@@ -680,7 +680,7 @@ Model roles assign model selectors to workloads. Configure them under `modelRole
 
 Built-in roles are grouped in the model picker:
 
-- **Chat roles:** `default`, `smol`, `slow`, `vision`, `plan`, `commit`, `tiny`, `memory`, `task`, and `advisor`. The `tiny` and `memory` roles accept both ordinary chat models and `tiny` catalog models.
+- **Chat roles:** `default`, `smol`, `slow`, `vision`, `plan`, `commit`, `tiny`, `memory`, `task`, `advisor`, and `sentinel`. The `tiny` and `memory` roles accept both ordinary chat models and `tiny` catalog models.
 - **Model-kind roles:** `image`, `web`, `speech`, `dictation`, and `judge`. These select image generation, search/grounded chat, text-to-speech, speech-to-text, and judgment runners respectively. The `judge` role also accepts tiny and chat models.
 
 `vision` and `image` are different workloads: `vision` selects a chat model for image analysis, such as `read screenshot.png?q=...`; `image` selects a model with catalog kind `image` for `generate_image`. Assigning a model to `vision` does not give it image-input support: image questions additionally check that the model can send image input to its provider.
@@ -699,6 +699,25 @@ can be introduced through `modelRoles`, `modelTags`, or `cycleOrder`; they use c
 Unset `smol` and `slow` inherit an explicitly configured `default` before their built-in priority
 lists. The advisor uses an explicitly configured `slow`, otherwise its own strong-model priority
 chain rather than inheriting the active conversation model.
+
+The `sentinel` role has no implicit fallback to the main model; the built-in sentinel stays off until `sentinel` has a model. When it is on, a
+finished text block from the main agent that contains a first-person soft refusal (for example "I can't help with
+that") pauses the main agent, at most once per prompt. A sentinel subagent on the `sentinel` model reads the thread and
+decides whether actionable work was declined. Quoted examples, tool or capability failures, requests for missing
+information, and user, permission, approval, or safety restrictions do not count: the sentinel changes nothing,
+and the interrupted main response is regenerated without adding a sentinel result to its context. For
+benign work the user asked for, it scopes the declined part narrowly, checks current state, does the work, verifies
+it, and reports it as `completed` or `blocked`; the main agent receives that report and resumes. The sentinel has the
+standard task tools but cannot spawn subagents. Unlike task subagents, it keeps the main session's `tools.approvalMode`
+as well as your `tools.approval` policies; because it runs headless, a call that would need your approval is refused
+and the sentinel reports `blocked`. A chat model with tool-calling support can fill the role,
+including a local one discovered through the implicit [Ollama](#implicit-ollama-discovery) or
+[LM Studio](#implicit-lm-studio-discovery) providers:
+
+```yaml
+modelRoles:
+  sentinel: ollama/<model-id> # or lm-studio/<model-id>
+```
 
 If a role points at another role, the target model still inherits normally and any explicit suffix on the referring role wins for that role-specific use.
 

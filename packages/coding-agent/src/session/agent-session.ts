@@ -492,6 +492,7 @@ function jobSnapshotItem(job: AsyncJob): AsyncJobSnapshotItem {
 import { LoopGuards, type StreamGuardsHost, StreamingEditGuard } from "./stream-guards";
 import { EAGER_TODO_PRELUDE_MESSAGE_TYPE, TodoTracker, type TodoTrackerHost } from "./todo-tracker";
 import { TtsrCoordinator, type TtsrCoordinatorHost } from "./ttsr-coordinator";
+import { SentinelCoordinator } from "../sentinel/coordinator";
 
 import { cfgAdvisorEnabled, cfgAdvisorMaxNotesPerUpdate } from "../advisor/settings";
 import { cfgBrowserEnabled, cfgBrowserFreezeOnTurnEnd, cfgBrowserIdleCloseSec } from "../tools/browser/settings";
@@ -1100,6 +1101,7 @@ export class AgentSession implements SettingsScope {
 	#disconnectOwnedMcpManager: (() => Promise<void>) | undefined;
 
 	readonly #ttsr: TtsrCoordinator;
+	readonly #sentinel: SentinelCoordinator | undefined;
 	readonly #stats: SessionStatsTracker;
 
 	/** One-shot flag for expected internal plan-mode aborts. Approval actions may
@@ -2302,8 +2304,33 @@ export class AgentSession implements SettingsScope {
 				build: buildAsyncResultBatchMessage,
 			});
 		}
+		this.#sentinel =
+			this.#agentKind === "main" && config.evalToolSession
+				? new SentinelCoordinator({
+						agent: this.agent,
+						settings: this.settings,
+						toolSession: config.evalToolSession,
+						emitSessionEvent: event => this.#emitSessionEvent(event),
+						schedulePostPromptTask: (task, options) => this.#schedulePostPromptTask(task, options),
+						holdTurn: () => {
+							const epoch = this.#beginInFlight();
+							return () => this.#endInFlight(epoch);
+						},
+						discardAssistantTurn: async (message, signal) => {
+							const generation = this.#promptGeneration;
+							await this.#waitForSessionMessagePersistence(message);
+							if (signal.aborted || generation !== this.#promptGeneration) return;
+							this.#recovery.discardAssistantTurn(message);
+						},
+						scheduleAgentContinue: options => this.#scheduleAgentContinue(options),
+						promptGeneration: () => this.#promptGeneration,
+						promptSequence: () => this.#promptSequence,
+						ttsrAbortPending: () => this.#ttsr.abortPending,
+					})
+				: undefined;
 		this.agent.setAssistantMessageEventInterceptor((message, assistantMessageEvent) => {
 			this.#loopGuards.onAssistantEvent(message, assistantMessageEvent);
+			this.#sentinel?.onAssistantEvent(message, assistantMessageEvent);
 		});
 		// Tool-result hook owns synchronous post-tool actions that must affect the current loop.
 		this.agent.afterToolCall = ctx => this.#afterToolCall(ctx);
@@ -2981,9 +3008,9 @@ export class AgentSession implements SettingsScope {
 		this.#obfuscator = obfuscator;
 	}
 
-	/** Whether a TTSR abort is pending (stream was aborted to inject rules) */
-	get isTtsrAbortPending(): boolean {
-		return this.#ttsr.abortPending;
+	/** Whether a TTSR or sentinel interrupt aborted the stream and will continue the run. */
+	get isInterruptAbortPending(): boolean {
+		return this.#ttsr.abortPending || this.#sentinel?.abortPending === true;
 	}
 
 	/** Whether an expected internal plan-mode abort is pending. Consumed by
@@ -4103,9 +4130,9 @@ export class AgentSession implements SettingsScope {
 		// persistence) carry the flag. The one-shot plan flag is consumed here,
 		// scoped strictly to this aborted message_end; callers still clear it in
 		// `finally` so a leaked flag cannot silence a later unrelated abort. TTSR
-		// keys off the coordinator's live `abortPending` state instead of a
-		// one-shot flag: the aborted message_end always fires before the deferred
-		// retry clears it.
+		// and the sentinel key off their coordinators' live `abortPending` state
+		// instead of a one-shot flag: the aborted message_end always fires before
+		// the deferred continuation clears it.
 		if (
 			event.type === "message_end" &&
 			event.message.role === "assistant" &&
@@ -4119,12 +4146,11 @@ export class AgentSession implements SettingsScope {
 			} else if (this.#pendingAbortErrorId) {
 				message.errorId = this.#pendingAbortErrorId;
 				this.#pendingAbortErrorId = undefined;
-			} else if (this.#ttsr.abortPending) {
-				// A TTSR rule interruption is control flow, not a failure: the turn
-				// re-runs and the injection surfaces via `TtsrNotificationComponent`.
-				// Suppress the abort line while keeping the rule reason on the
-				// message for transcript/debug (the structural flag drives
-				// suppression, not the text).
+			} else if (this.isInterruptAbortPending) {
+				// A TTSR or sentinel interruption is control flow, not a failure: the
+				// run continues and the interruption surfaces via its own notice.
+				// Suppress the abort line while keeping the reason on the message for
+				// transcript/debug (the structural flag drives suppression, not the text).
 				message.errorId = AIError.create(AIError.Flag.SilentAbort);
 			}
 		}
@@ -4287,7 +4313,7 @@ export class AgentSession implements SettingsScope {
 
 		if (event.type === "tool_stream_update") this.#streamingEditGuard.maybeAbort(event);
 
-		if (await this.#ttsr.checkMessageUpdate(event)) return;
+		if (!this.#sentinel?.abortPending && (await this.#ttsr.checkMessageUpdate(event))) return;
 
 		// Handle session persistence
 		if (event.type === "message_end") {
@@ -4443,9 +4469,9 @@ export class AgentSession implements SettingsScope {
 		if (event.type === "agent_end") {
 			const settledMessages = event.messages;
 			const activeMessages = this.agent.state.messages;
-			// TTSR retry work runs concurrently and clears the live flag before
+			// TTSR and sentinel work runs concurrently and clears the live flag before
 			// maintenance can emit agent_end, so preserve the state at settle entry.
-			const ttsrAbortPendingAtAgentEnd = this.#ttsr.abortPending;
+			const interruptAbortPendingAtAgentEnd = this.isInterruptAbortPending;
 			const emitAgentEndNotification = (options?: AgentEndSettleOptions) =>
 				this.#settleAgentEnd(event, activeMessages, options);
 			await this.#goalRuntime.onAgentEnd({ currentUsage: () => this.#goalUsage() });
@@ -4659,12 +4685,12 @@ export class AgentSession implements SettingsScope {
 			}
 
 			// A deliberate abort should settle the current turn, not trigger queued
-			// continuations — except TTSR self-repair, which already scheduled a
-			// hidden retry while #ttsrAbortPending is still true.
+			// continuations — except a TTSR or sentinel interrupt, which already
+			// scheduled its own continuation while its abort is still pending.
 			if (msg.stopReason === "aborted") {
 				this.#recovery.resolveRetry();
 				this.#resetSessionStopContinuationState();
-				await emitAgentEndNotification(ttsrAbortPendingAtAgentEnd ? { willContinue: true } : undefined);
+				await emitAgentEndNotification(interruptAbortPendingAtAgentEnd ? { willContinue: true } : undefined);
 				return;
 			}
 			const requestBodyTimeoutRecovery = await this.#recovery.handleResponsesRequestBodyReadTimeout(msg);
@@ -8907,6 +8933,11 @@ export class AgentSession implements SettingsScope {
 
 	async #promptQueuedHiddenNextTurnMessages(): Promise<void> {
 		if (this.#pendingNextTurnMessages.length === 0) {
+			return;
+		}
+		if (this.#sentinel?.abortPending) {
+			for (const message of this.#pendingNextTurnMessages) this.agent.steer(message);
+			this.#pendingNextTurnMessages = [];
 			return;
 		}
 

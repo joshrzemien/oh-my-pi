@@ -107,6 +107,7 @@ import { isReadOnlyAgent } from "./read-only-policy";
 import { formatTaskResultSummary } from "./result-summary";
 import { subprocessToolRegistry } from "./subprocess-tool-registry";
 import type { WorkPoolYieldItem } from "./workpool-yield";
+import type { ApprovalMode } from "../tools/approval";
 import {
 	type AgentDefinition,
 	MAX_OUTPUT_BYTES,
@@ -540,6 +541,8 @@ export interface ExecutorOptions {
 	authStorage?: AuthStorage;
 	modelRegistry?: ModelRegistry;
 	settings?: Settings;
+	/** Override headless task auto-approval when an internal spawn has no parent task approval. */
+	approvalMode?: ApprovalMode;
 	/**
 	 * Parent session's live per-family service tiers, the source of truth for a
 	 * subagent whose `tier.subagent` is `"inherit"`. `null` = the parent
@@ -4060,6 +4063,7 @@ export async function runSubprocess(options: ExecutorOptions): Promise<SingleRes
 		settings,
 		{
 			...compactionThresholdSettings(options.compactionThresholdOverride),
+			...(options.approvalMode !== undefined ? { "tools.approvalMode": options.approvalMode } : undefined),
 			...(agent.readSummarize === false ? { "read.summarize.enabled": false } : undefined),
 			// Isolated runs must not expose roots outside the worktree.
 			...(worktree !== undefined ? { "workspace.additionalDirectories": [] } : undefined),
